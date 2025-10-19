@@ -84,64 +84,70 @@ class GoogleSheetsService {
       console.log(`Searching in sheet "${sheet.title}" with ${rows.length} rows`)
       console.log('Headers:', sheet.headerValues)
       
+      // Get all cells data to ensure we have the correct values
+      await sheet.loadCells()
+      const headerRow = sheet.headerValues || []
+      
       for (let i = 0; i < rows.length; i++) {
         const row = rows[i]
+        const rowIndex = i + 2 // Google Sheets rows are 1-indexed, header is row 1
         
-        // Access raw data directly - fix the property name
-        const rawData = row._rawData || row.rawData || []
-        const headers = sheet.headerValues || []
-        
-        // Create object from raw data
+        // Get cell values directly for more reliable data access
         const rowData: any = {}
-        headers.forEach((header: string, index: number) => {
-          rowData[header] = rawData[index]
+        headerRow.forEach((header: string, colIndex: number) => {
+          try {
+            const cell = sheet.getCell(rowIndex - 1, colIndex) // 0-indexed for getCell
+            rowData[header] = cell.value || ''
+          } catch (error) {
+            rowData[header] = ''
+          }
         })
         
-        // Also try to access directly via row object
-        const directRowData: any = {}
-        headers.forEach((header: string) => {
-          directRowData[header] = row[header]
+        // Also try row object as fallback
+        const fallbackData: any = {}
+        headerRow.forEach((header: string) => {
+          fallbackData[header] = row[header] || ''
         })
         
         // Try different column name formats for CCCD
-        const rowCccd = rowData['CCCD'] || directRowData['CCCD'] ||
-                       rowData['Căn cước'] || directRowData['Căn cước'] ||
-                       rowData['CMND/CCCD'] || directRowData['CMND/CCCD'] ||
-                       rowData['CMND'] || directRowData['CMND'] ||
-                       rowData['Căn cước công dân'] || directRowData['Căn cước công dân'] ||
-                       rowData['Identity Card'] || directRowData['Identity Card'] ||
-                       rowData['ID Card'] || directRowData['ID Card']
+        const rowCccd = rowData['CCCD'] || fallbackData['CCCD'] ||
+                       rowData['Căn cước'] || fallbackData['Căn cước'] ||
+                       rowData['CMND/CCCD'] || fallbackData['CMND/CCCD'] ||
+                       rowData['CMND'] || fallbackData['CMND'] ||
+                       rowData['Căn cước công dân'] || fallbackData['Căn cước công dân'] ||
+                       rowData['Identity Card'] || fallbackData['Identity Card'] ||
+                       rowData['ID Card'] || fallbackData['ID Card']
 
         // Try different column name formats for Phone
-        const rowPhone = rowData['SĐT'] || directRowData['SĐT'] ||
-                        rowData['Điện thoại'] || directRowData['Điện thoại'] ||
-                        rowData['Phone'] || directRowData['Phone'] ||
-                        rowData['Số điện thoại'] || directRowData['Số điện thoại'] ||
-                        rowData['Mobile'] || directRowData['Mobile'] ||
-                        rowData['Contact'] || directRowData['Contact']
+        const rowPhone = rowData['SĐT'] || fallbackData['SĐT'] ||
+                        rowData['Điện thoại'] || fallbackData['Điện thoại'] ||
+                        rowData['Phone'] || fallbackData['Phone'] ||
+                        rowData['Số điện thoại'] || fallbackData['Số điện thoại'] ||
+                        rowData['Mobile'] || fallbackData['Mobile'] ||
+                        rowData['Contact'] || fallbackData['Contact']
 
         // Try different column name formats for Name
-        const rowName = rowData['HỌ VÀ TÊN'] || directRowData['HỌ VÀ TÊN'] ||
-                       rowData['Họ tên'] || directRowData['Họ tên'] ||
-                       rowData['Tên'] || directRowData['Tên'] ||
-                       rowData['Name'] || directRowData['Name'] ||
-                       rowData['Họ và tên'] || directRowData['Họ và tên'] ||
-                       rowData['Full Name'] || directRowData['Full Name']
+        const rowName = rowData['HỌ VÀ TÊN'] || fallbackData['HỌ VÀ TÊN'] ||
+                       rowData['Họ tên'] || fallbackData['Họ tên'] ||
+                       rowData['Tên'] || fallbackData['Tên'] ||
+                       rowData['Name'] || fallbackData['Name'] ||
+                       rowData['Họ và tên'] || fallbackData['Họ và tên'] ||
+                       rowData['Full Name'] || fallbackData['Full Name']
 
-        console.log(`Row ${i + 2}: Name="${rowName}", CCCD="${rowCccd}", Phone="${rowPhone}"`)
+        console.log(`Row ${rowIndex}: Name="${rowName}", CCCD="${rowCccd}", Phone="${rowPhone}"`)
         
-        // Debug: Show all available data
-        if (i < 5) {
-          console.log(`Row ${i + 2} Raw data:`, rawData)
-          console.log(`Row ${i + 2} Direct access:`, directRowData)
-          console.log(`Row ${i + 2} Row object keys:`, Object.keys(row))
+        // Debug: Show all available data for first few rows
+        if (i < 3) {
+          console.log(`Row ${rowIndex} Cell data:`, rowData)
+          console.log(`Row ${rowIndex} Fallback data:`, fallbackData)
+          console.log(`Row ${rowIndex} Raw row object:`, Object.keys(row).map(key => `${key}: ${row[key]}`))
         }
         
         // Normalize phone numbers for comparison
         const normalizePhone = (phone: string | undefined): string => {
           if (!phone) return ''
           // Remove all non-digit characters
-          const cleaned = phone.replace(/\D/g, '')
+          const cleaned = phone.toString().replace(/\D/g, '')
           // Remove leading 0 if present
           return cleaned.startsWith('0') ? cleaned.substring(1) : cleaned
         }
@@ -151,27 +157,40 @@ class GoogleSheetsService {
         
         // Special debug for phone numbers
         if (rowPhone && (rowPhone.includes('971341138') || normalizedRowPhone === '971341138')) {
-          console.log(`🎯 FOUND PHONE MATCH in row ${i + 2}:`, {
+          console.log(`🎯 FOUND PHONE MATCH in row ${rowIndex}:`, {
             name: rowName,
             cccd: rowCccd,
             phone: rowPhone,
             normalizedPhone: normalizedRowPhone,
-            fullData: rawData,
-            directData: directRowData
+            fullData: rowData,
+            fallbackData: fallbackData
           })
         }
         
-        if ((cccd && rowCccd === cccd) || (phone && normalizedRowPhone === normalizedInputPhone)) {
+        // Check for match
+        const cccdMatch = cccd && rowCccd && rowCccd.toString().trim() === cccd.trim()
+        const phoneMatch = phone && normalizedRowPhone && normalizedRowPhone === normalizedInputPhone
+        
+        if (cccdMatch || phoneMatch) {
+          console.log(`✅ FOUND STUDENT MATCH:`, {
+            name: rowName,
+            cccd: rowCccd,
+            phone: rowPhone,
+            matchType: cccdMatch ? 'CCCD' : 'Phone',
+            row: rowIndex
+          })
+          
           return {
             name: rowName || 'Unknown',
             cccd: rowCccd || '',
             phone: rowPhone || '',
             khoa,
-            row: i + 2, // +2 because header row is 1-indexed and rows start from 2
+            row: rowIndex,
           }
         }
       }
       
+      console.log(`❌ No student found with CCCD: ${cccd} or Phone: ${phone}`)
       return null
     } catch (error) {
       console.error('Error finding student in Google Sheets:', error)
@@ -204,34 +223,124 @@ class GoogleSheetsService {
       }
 
       await sheet.loadHeaderRow()
+      await sheet.loadCells()
       const rows = await sheet.getRows()
+      const headers = sheet.headerValues || []
       
-      if (data.row > 0 && data.row <= rows.length) {
-        const row = rows[data.row - 1]
+      console.log(`📝 Syncing attendance for ${data.studentName} at row ${data.row} in sheet "${sheet.title}"`)
+      console.log(`📋 Available headers:`, headers)
+      
+      if (data.row > 0 && data.row <= rows.length + 1) { // +1 because header is row 1
+        const row = rows[data.row - 2] // -2 because rows array is 0-indexed and data.row includes header
         
-        // Try different column name formats for attendance status
-        const statusColumns = ['Điểm danh', 'Attendance', 'Trạng thái', 'Status', 'Check-in', 'Presence']
-        const statusColumn = statusColumns.find(col => sheet.headerValues?.includes(col)) || 'Điểm danh'
-        
-        // Try different column name formats for time
-        const timeColumns = ['Thời gian', 'Time', 'Check-in Time', 'Giờ điểm danh', 'Timestamp']
-        const timeColumn = timeColumns.find(col => sheet.headerValues?.includes(col)) || 'Thời gian'
-        
-        row[statusColumn] = data.status
-        row[timeColumn] = new Date(data.checkedAt).toLocaleString('vi-VN', {
+        // Find the correct attendance column - look for date columns
+        const today = new Date()
+        const dateStr = today.toLocaleDateString('vi-VN', {
           day: '2-digit',
-          month: '2-digit',
-          year: 'numeric',
-          hour: '2-digit',
-          minute: '2-digit'
+          month: '2-digit'
+        }).replace(/\//g, '')
+        
+        console.log(`🔍 Looking for attendance columns...`)
+        console.log(`📅 Today's date formats: ${dateStr}, ${today.getDate()}/${today.getMonth() + 1}`)
+        
+        // Try to find columns that match today's date
+        const possibleDateColumns = headers.filter(header => {
+          const headerStr = header.toString().toLowerCase()
+          return headerStr.includes(dateStr) || 
+                 headerStr.includes(`${today.getDate()}/${today.getMonth() + 1}`) ||
+                 headerStr.includes(`${today.getMonth() + 1}/${today.getDate()}`) ||
+                 headerStr.includes('22/09') || // Specific date from logs
+                 headerStr.includes('24/09') ||
+                 headerStr.includes('29/09') ||
+                 headerStr.includes('01/10') ||
+                 headerStr.includes('điểm danh') ||
+                 headerStr.includes('attendance')
         })
         
-        await row.save()
-        console.log(`Synced attendance for ${data.studentName} at row ${data.row}`)
-        return true
+        console.log(`📅 Found possible date columns:`, possibleDateColumns)
+        
+        // Use the first matching column or a default
+        let attendanceColumn = possibleDateColumns[0] || 'Điểm danh'
+        
+        // If no date column found, try to find any empty column after basic info
+        if (!possibleDateColumns.length) {
+          console.log(`🔍 No date column found, looking for empty columns...`)
+          for (let colIndex = 0; colIndex < headers.length; colIndex++) {
+            const header = headers[colIndex]
+            const cell = sheet.getCell(data.row - 1, colIndex) // data.row is 1-indexed
+            
+            // Skip basic info columns
+            const basicInfoColumns = ['stt', 'ngày đk', 'họ và tên', 'ngày sinh', 'cccd', 'sđt', 'hạng', 'tt', 'khu vực', 'khóa']
+            if (!basicInfoColumns.includes(header.toString().toLowerCase()) && !cell.value) {
+              attendanceColumn = header
+              console.log(`📅 Found empty column: ${header} at index ${colIndex}`)
+              break
+            }
+          }
+        }
+        
+        // Also find a time column
+        const timeColumns = headers.filter(header => {
+          const headerStr = header.toString().toLowerCase()
+          return headerStr.includes('thời gian') || 
+                 headerStr.includes('time') ||
+                 headerStr.includes('giờ') ||
+                 headerStr.includes('timestamp')
+        })
+        
+        const timeColumn = timeColumns[0] || null
+        
+        console.log(`📝 Using attendance column: ${attendanceColumn}`)
+        console.log(`⏰ Using time column: ${timeColumn || 'N/A'}`)
+        
+        // Update the attendance status
+        try {
+          // Use direct cell manipulation for more reliable updates
+          const attendanceColIndex = headers.indexOf(attendanceColumn)
+          if (attendanceColIndex >= 0) {
+            const attendanceCell = sheet.getCell(data.row - 1, attendanceColIndex)
+            attendanceCell.value = data.status
+            console.log(`✅ Updated attendance cell (${data.row - 1}, ${attendanceColIndex}) with: ${data.status}`)
+          } else {
+            // Fallback to row object
+            row[attendanceColumn] = data.status
+            console.log(`✅ Updated attendance via row object: ${attendanceColumn} = ${data.status}`)
+          }
+          
+          // Update time if time column exists
+          if (timeColumn) {
+            const timeValue = new Date(data.checkedAt).toLocaleString('vi-VN', {
+              day: '2-digit',
+              month: '2-digit',
+              year: 'numeric',
+              hour: '2-digit',
+              minute: '2-digit'
+            })
+            
+            const timeColIndex = headers.indexOf(timeColumn)
+            if (timeColIndex >= 0) {
+              const timeCell = sheet.getCell(data.row - 1, timeColIndex)
+              timeCell.value = timeValue
+              console.log(`✅ Updated time cell (${data.row - 1}, ${timeColIndex}) with: ${timeValue}`)
+            } else {
+              row[timeColumn] = timeValue
+              console.log(`✅ Updated time via row object: ${timeColumn} = ${timeValue}`)
+            }
+          }
+          
+          // Save the changes
+          await sheet.saveUpdatedCells()
+          console.log(`💾 Saved changes to Google Sheets`)
+          
+          return true
+        } catch (saveError) {
+          console.error(`❌ Error saving to Google Sheets:`, saveError)
+          return false
+        }
+      } else {
+        console.error(`❌ Invalid row number: ${data.row}. Available rows: ${rows.length + 1}`)
+        return false
       }
-      
-      return false
     } catch (error) {
       console.error('Error syncing attendance to Google Sheets:', error)
       return false
